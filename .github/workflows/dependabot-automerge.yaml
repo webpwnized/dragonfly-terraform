@@ -1,0 +1,82 @@
+name: Merge Dependabot Action updates
+
+on:
+  pull_request_target:
+    branches: [main, development]
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Verify the diff and merge
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          path = f"repos/{os.environ['GH_REPO']}/pulls/{os.environ['PR_NUMBER']}"
+
+          def api(*args):
+              return json.loads(subprocess.check_output(["gh", "api", *args], text=True))
+
+          version = r"(?:[vV]?\d+(?:\.\d+)*|[0-9a-fA-F]{40})"
+          action = re.compile(
+              rf"(\s*(?:-\s*)?uses:\s*)(['\"]?)"
+              rf"([\w.-]+/[\w.-]+(?:/[\w.-]+)*)@({version})\2"
+              rf"(?:(\s+#\s*)({version}))?(\s*)"
+          )
+
+          def version_only(old, new):
+              before, after = action.fullmatch(old), action.fullmatch(new)
+              return (
+                  before and after
+                  and before[4] != after[4]
+                  and all(before[i] == after[i] for i in (1, 2, 3, 5, 7))
+              )
+
+          def action_update(file):
+              if file["status"] != "modified" or not re.fullmatch(
+                  r"\.github/workflows/[^/]+\.ya?ml", file["filename"]
+              ):
+                  return False
+              patch = file.get("patch")
+              if not patch:
+                  return False
+              removed = [line[1:] for line in patch.splitlines() if line.startswith("-")]
+              added = [line[1:] for line in patch.splitlines() if line.startswith("+")]
+              return (
+                  0 < len(removed) == file["deletions"]
+                  and len(added) == file["additions"] == len(removed)
+                  and all(version_only(old, new) for old, new in zip(removed, added))
+              )
+
+          pr = api(path)
+          head = os.environ["PR_HEAD"]
+          if pr["head"]["sha"] != head:
+              raise SystemExit("A newer revision will be evaluated separately.")
+
+          pages = api("--paginate", "--slurp", f"{path}/files?per_page=100")
+          files = [file for page in pages for file in page]
+          if not files or len(files) >= 3000 or len(files) != pr["changed_files"] or not all(
+              action_update(file) for file in files
+          ):
+              print("Leaving open: the diff is not exclusively Action version updates.")
+              raise SystemExit(0)
+
+          result = api("--method", "PUT", f"{path}/merge", "-f", f"sha={head}")
+          if not result["merged"]:
+              raise SystemExit(result["message"])
+          print(result["message"])
