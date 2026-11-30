@@ -42,6 +42,18 @@ The `terraform/` directory contains Terraform configuration files for deploying 
 
 The `.tools/` directory contains scripts for Git operations and project management.
 
+## Dependabot action updates
+
+Dependabot PRs targeting `development` or `main` are merged when every changed
+line only updates a GitHub Action version or pinned SHA in `.github/workflows/`
+and all reported PR checks pass. Other changes, drafts, skipped or missing checks,
+and failures stay open. The workflow retries every 15 minutes on the default branch
+and logs its decisions in Actions without commenting on PRs. It requires Actions
+to have permission to write repository contents and pull requests; branch
+protection and required reviews still apply. The scheduled retry becomes active
+after this configuration reaches the default branch; PR event triggers for
+`development` become active when it also contains the workflow.
+
 ## License
 
 Dragonfly is licensed under the [GNU General Public License v3.0](LICENSE).
